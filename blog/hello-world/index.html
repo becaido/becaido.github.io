@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Hello World - becaido's blog</title>
+  <meta name="description" content="Hello World post with a local-time analog clock.">
+  <link rel="stylesheet" href="../../styles.css">
+  <script src="../../script.js" defer></script>
+  <script src="./clock.js" defer></script>
+</head>
+<body>
+  <div class="page" id="top">
+    <header class="site-header">
+      <h1><a href="../../index.html">becaido's blog</a></h1>
+    </header>
+
+    <nav class="site-nav" aria-label="Main navigation">
+      <ul>
+        <li><a href="../../index.html">Home</a></li>
+      </ul>
+    </nav>
+
+    <div class="layout">
+      <main class="content">
+        <article class="block">
+          <h2>Hello World</h2>
+          <p class="post-meta">2027-01-01</p>
+          <div class="clock-wrap">
+            <canvas id="clockCanvas" width="500" height="500" aria-label="Analog clock showing local time"></canvas>
+          </div>
+          <p class="back-link"><a href="../../index.html">&larr; Back to home</a></p>
+        </article>
+      </main>
+    </div>
+
+    <footer class="site-footer">
+      <span>&copy; <span id="year">2027</span> becaido</span>
+      <span>Hosted on GitHub Pages</span>
+    </footer>
+  </div>
+</body>
+</html>
