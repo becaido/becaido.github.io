@@ -21,7 +21,7 @@ python -m http.server 8000
 
 Open `http://localhost:8000` in a browser. Press `Ctrl+C` to stop the server.
 
-If you use VS Code, you can also install the Live Server extension, right-click `index.html`, and pick **Open with Live Server**. For basic static changes, double-clicking `index.html` works too.
+If you use VS Code, you can also install the Live Server extension, right-click `index.html`, and pick **Open with Live Server**. Use a local server rather than opening `index.html` directly via `file://` so links without `index.html` resolve properly.
 
 ## Publishing
 
