@@ -7,7 +7,7 @@ Static files for becaido's blog on GitHub Pages.
 - `index.html` - Main page template
 - `blog/hello-world/` - Hello World post and its analog clock script
 - `styles.css` - Layout and typography styles
-- `script.js` - Updates the footer year
+- `script.js` - Updates the footer year and runs the desktop cursor bubble
 - `.nojekyll` - Tells GitHub Pages to serve files without Jekyll
 - `.gitignore` - Files kept out of Git
 

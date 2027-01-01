@@ -278,3 +278,49 @@ a:focus-visible {
     gap: 4px;
   }
 }
+
+/* Desktop cursor bubble */
+.cursor-bubble {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 32% 30%,
+    rgba(255, 255, 255, 0.5) 0%,
+    rgba(205, 230, 250, 0.18) 48%,
+    rgba(155, 195, 230, 0.1) 100%
+  );
+  border: 1px solid rgba(110, 150, 185, 0.42);
+  box-shadow:
+    inset 1px 1px 3px rgba(255, 255, 255, 0.55),
+    0 1px 3px rgba(0, 0, 0, 0.08);
+  pointer-events: none;
+  z-index: 9999;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  will-change: transform;
+}
+
+.cursor-bubble::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.65);
+}
+
+.cursor-bubble.is-visible {
+  opacity: 1;
+}
+
+@media (max-width: 700px), (hover: none), (pointer: coarse) {
+  .cursor-bubble {
+    display: none;
+  }
+}
