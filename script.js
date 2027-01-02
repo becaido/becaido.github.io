@@ -1,39 +1,51 @@
 (function () {
   "use strict";
 
-  function initCursorBubble() {
-    if (!window.matchMedia || !window.requestAnimationFrame) return;
+  function initBubbles() {
+    if (!window.requestAnimationFrame) return;
 
-    var desktopQuery = window.matchMedia(
-      "(hover: hover) and (pointer: fine) and (min-width: 701px)"
-    );
+    var desktopQuery = window.matchMedia
+      ? window.matchMedia("(hover: hover) and (pointer: fine) and (min-width: 701px)")
+      : null;
 
-    // Inverse-square repulsion and strong braking parameters in pixel units.
-    var G = 12000;
+    var BASE_RADIUS = 12;
+    var MAX_SPLIT_LEVEL = 2;
+
+    // Cursor repulsion (desktop only).
+    var CURSOR_G = 12000;
     var MOUSE_MASS = 1000;
-    var BUBBLE_MASS = 1;
-    var SOFTENING = 26;
-    var DETECT_RADIUS = 120;
-    var DETECT_RADIUS_SQ = DETECT_RADIUS * DETECT_RADIUS;
+    var CURSOR_SOFTENING = 26;
+    var CURSOR_DETECT_RADIUS = 120;
+    var CURSOR_DETECT_RADIUS_SQ = CURSOR_DETECT_RADIUS * CURSOR_DETECT_RADIUS;
+
+    // Bubble-to-bubble repulsion (stronger on mobile without cursor repulsion).
+    var BUBBLE_REPEL_DESKTOP = 1400000;
+    var BUBBLE_SOFTENING_DESKTOP = 18;
+    var BUBBLE_DETECT_RADIUS_DESKTOP = 110;
+    var BUBBLE_DETECT_RADIUS_DESKTOP_SQ =
+      BUBBLE_DETECT_RADIUS_DESKTOP * BUBBLE_DETECT_RADIUS_DESKTOP;
+
+    var BUBBLE_REPEL_MOBILE = 5000000;
+    var BUBBLE_SOFTENING_MOBILE = 20;
+    var BUBBLE_DETECT_RADIUS_MOBILE = 200;
+    var BUBBLE_DETECT_RADIUS_MOBILE_SQ =
+      BUBBLE_DETECT_RADIUS_MOBILE * BUBBLE_DETECT_RADIUS_MOBILE;
+
+    // Braking and viewport bounce.
     var DAMPING = 6.5;
     var FRICTION_DECEL = 200;
     var MAX_SPEED = 1100;
     var RESTITUTION = 0.45;
-    var RADIUS = 12;
-    var STORAGE_KEY = "becaido_bubble_pos";
+
+    var STORAGE_KEY = "becaido_bubbles_state";
     var SAVE_INTERVAL_MS = 200;
 
-    var bubble = null;
+    var bubbles = [];
     var rafId = null;
     var lastTime = 0;
     var lastSaveTime = 0;
-    var active = false;
+    var isDesktop = desktopQuery ? desktopQuery.matches : false;
     var pointerActive = false;
-
-    var x = 0;
-    var y = 0;
-    var vx = 0;
-    var vy = 0;
     var mouseX = 0;
     var mouseY = 0;
 
@@ -41,12 +53,21 @@
       return Math.max(min, Math.min(max, value));
     }
 
-    function savePosition() {
+    function radiusForLevel(level) {
+      return BASE_RADIUS / Math.pow(Math.SQRT2, level);
+    }
+
+    function saveState() {
+      var data = [];
+      for (var i = 0; i < bubbles.length; i++) {
+        data.push({
+          x: Math.round(bubbles[i].x),
+          y: Math.round(bubbles[i].y),
+          level: bubbles[i].level
+        });
+      }
       try {
-        window.sessionStorage.setItem(
-          STORAGE_KEY,
-          JSON.stringify({ x: Math.round(x), y: Math.round(y) })
-        );
+        window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(data));
       } catch (_err) {
         // Ignore storage errors in restricted contexts.
       }
@@ -72,46 +93,222 @@
       return window.history && window.history.length > 1;
     }
 
-    function loadSavedPosition(ignoreNavCheck) {
+    function loadSavedState(ignoreNavCheck) {
       if (!ignoreNavCheck && !isSameTabNavigation()) {
         return null;
       }
 
       try {
         var raw = window.sessionStorage.getItem(STORAGE_KEY);
-        if (!raw) return null;
+        if (raw === null) return null;
         var parsed = JSON.parse(raw);
-        if (
-          !parsed ||
-          typeof parsed.x !== "number" ||
-          typeof parsed.y !== "number" ||
-          !isFinite(parsed.x) ||
-          !isFinite(parsed.y)
-        ) {
+        if (!Array.isArray(parsed) || parsed.length > 4) {
           return null;
         }
-        return { x: parsed.x, y: parsed.y };
+
+        var result = [];
+        for (var i = 0; i < parsed.length; i++) {
+          var item = parsed[i];
+          if (
+            !item ||
+            typeof item.x !== "number" ||
+            typeof item.y !== "number" ||
+            !isFinite(item.x) ||
+            !isFinite(item.y) ||
+            typeof item.level !== "number" ||
+            item.level !== Math.floor(item.level) ||
+            item.level < 0 ||
+            item.level > MAX_SPLIT_LEVEL
+          ) {
+            return null;
+          }
+          result.push({ x: item.x, y: item.y, level: item.level });
+        }
+        return result;
       } catch (_err) {
         return null;
       }
     }
 
-    function render() {
-      if (!bubble) return;
-      bubble.style.transform =
-        "translate3d(" + (x - RADIUS) + "px, " + (y - RADIUS) + "px, 0)";
+    function clampBubble(b) {
+      var maxX = Math.max(b.radius, window.innerWidth - b.radius);
+      var maxY = Math.max(b.radius, window.innerHeight - b.radius);
+      b.x = clamp(b.x, b.radius, maxX);
+      b.y = clamp(b.y, b.radius, maxY);
     }
 
-    function clampToViewport() {
-      var maxX = Math.max(RADIUS, window.innerWidth - RADIUS);
-      var maxY = Math.max(RADIUS, window.innerHeight - RADIUS);
-      x = clamp(x, RADIUS, maxX);
-      y = clamp(y, RADIUS, maxY);
+    function renderBubble(b) {
+      b.el.style.transform =
+        "translate3d(" + (b.x - b.radius) + "px, " + (b.y - b.radius) + "px, 0)";
+    }
+
+    function removeBubble(target) {
+      var idx = bubbles.indexOf(target);
+      if (idx !== -1) {
+        bubbles.splice(idx, 1);
+      }
+      if (target.el && target.el.parentNode) {
+        target.el.parentNode.removeChild(target.el);
+      }
+    }
+
+    function resolveCollisions(applyImpulse) {
+      var count = bubbles.length;
+      if (count < 2) return;
+
+      for (var iter = 0; iter < 3; iter++) {
+        for (var i = 0; i < count; i++) {
+          for (var j = i + 1; j < count; j++) {
+            var bi = bubbles[i];
+            var bj = bubbles[j];
+            var dx = bj.x - bi.x;
+            var dy = bj.y - bi.y;
+            var minDist = bi.radius + bj.radius;
+            var distSq = dx * dx + dy * dy;
+
+            if (distSq < minDist * minDist) {
+              var dist = Math.sqrt(distSq);
+              var nx = dist > 0.0001 ? dx / dist : 1;
+              var ny = dist > 0.0001 ? dy / dist : 0;
+              var overlap = minDist - dist;
+              var push = overlap * 0.5;
+
+              bi.x -= nx * push;
+              bi.y -= ny * push;
+              bj.x += nx * push;
+              bj.y += ny * push;
+
+              if (applyImpulse) {
+                var rvx = bj.vx - bi.vx;
+                var rvy = bj.vy - bi.vy;
+                var velAlongNormal = rvx * nx + rvy * ny;
+                if (velAlongNormal < 0) {
+                  var impulse = -(1 + RESTITUTION) * velAlongNormal * 0.5;
+                  bi.vx -= impulse * nx;
+                  bi.vy -= impulse * ny;
+                  bj.vx += impulse * nx;
+                  bj.vy += impulse * ny;
+                }
+              }
+            }
+          }
+        }
+
+        for (var k = 0; k < count; k++) {
+          clampBubble(bubbles[k]);
+        }
+      }
+    }
+
+    function renderAllBubbles() {
+      for (var i = 0; i < bubbles.length; i++) {
+        renderBubble(bubbles[i]);
+      }
+    }
+
+    function ensureLoop() {
+      if (!rafId && bubbles.length > 0) {
+        lastTime = 0;
+        rafId = window.requestAnimationFrame(step);
+      }
+    }
+
+    function handleBubbleClick(target) {
+      if (bubbles.indexOf(target) === -1) return;
+
+      var x = target.x;
+      var y = target.y;
+      var vx = target.vx;
+      var vy = target.vy;
+      var level = target.level;
+
+      removeBubble(target);
+
+      if (level >= MAX_SPLIT_LEVEL) {
+        saveState();
+        if (bubbles.length > 0) {
+          ensureLoop();
+        }
+        return;
+      }
+
+      var nextLevel = level + 1;
+      var childR = radiusForLevel(nextLevel);
+      var angle = Math.random() * Math.PI * 2;
+      var cos = Math.cos(angle);
+      var sin = Math.sin(angle);
+      var offset = childR;
+      var initSpeed = isDesktop ? 90 : 170;
+
+      createBubble(
+        x + cos * offset,
+        y + sin * offset,
+        nextLevel,
+        vx * 0.5 + cos * initSpeed,
+        vy * 0.5 + sin * initSpeed
+      );
+      createBubble(
+        x - cos * offset,
+        y - sin * offset,
+        nextLevel,
+        vx * 0.5 - cos * initSpeed,
+        vy * 0.5 - sin * initSpeed
+      );
+
+      resolveCollisions(false);
+      renderAllBubbles();
+      saveState();
+      ensureLoop();
+    }
+
+    function createBubble(x, y, level, vx, vy) {
+      var radius = radiusForLevel(level);
+      var el = document.createElement("div");
+      el.className = "cursor-bubble is-visible";
+      el.setAttribute("aria-hidden", "true");
+      el.style.width = radius * 2 + "px";
+      el.style.height = radius * 2 + "px";
+
+      var bubbleObj = {
+        el: el,
+        x: x,
+        y: y,
+        vx: vx || 0,
+        vy: vy || 0,
+        level: level,
+        radius: radius
+      };
+
+      clampBubble(bubbleObj);
+      renderBubble(bubbleObj);
+
+      el.addEventListener("pointerdown", function (event) {
+        if (event.pointerType === "mouse" && event.button !== 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        handleBubbleClick(bubbleObj);
+      });
+
+      document.body.appendChild(el);
+      bubbles.push(bubbleObj);
+      return bubbleObj;
+    }
+
+    function syncBubblesFromList(list) {
+      while (bubbles.length > 0) {
+        removeBubble(bubbles[0]);
+      }
+      for (var i = 0; i < list.length; i++) {
+        createBubble(list[i].x, list[i].y, list[i].level, 0, 0);
+      }
+      resolveCollisions(false);
+      renderAllBubbles();
     }
 
     function step(now) {
-      if (!active) {
+      if (bubbles.length === 0) {
         rafId = null;
+        lastTime = 0;
         return;
       }
 
@@ -121,92 +318,158 @@
       var dt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
 
-      var speed = Math.sqrt(vx * vx + vy * vy);
-      var appliedForce = false;
+      var count = bubbles.length;
+      var ax = new Array(count);
+      var ay = new Array(count);
+      var i;
+      var j;
 
-      if (pointerActive) {
-        var dx = x - mouseX;
-        var dy = y - mouseY;
-        var distSq = dx * dx + dy * dy;
+      for (i = 0; i < count; i++) {
+        ax[i] = 0;
+        ay[i] = 0;
+      }
 
-        if (distSq < DETECT_RADIUS_SQ) {
-          if (dx === 0 && dy === 0) {
-            dx = 1;
-            distSq = 1;
-          }
-          var softenedDistSq = distSq + SOFTENING * SOFTENING;
-          var force = (G * MOUSE_MASS * BUBBLE_MASS) / softenedDistSq;
-          var accel = force / BUBBLE_MASS;
+      // 1. Cursor repulsion (desktop only).
+      if (isDesktop && pointerActive) {
+        for (i = 0; i < count; i++) {
+          var b = bubbles[i];
+          var cdx = b.x - mouseX;
+          var cdy = b.y - mouseY;
+          var cDistSq = cdx * cdx + cdy * cdy;
 
-          if (!(speed < 0.5 && accel <= FRICTION_DECEL)) {
-            var dist = Math.sqrt(softenedDistSq);
-            vx += accel * (dx / dist) * dt;
-            vy += accel * (dy / dist) * dt;
-            appliedForce = true;
+          if (cDistSq < CURSOR_DETECT_RADIUS_SQ) {
+            if (cdx === 0 && cdy === 0) {
+              cdx = 1;
+              cDistSq = 1;
+            }
+            var cSoftSq = cDistSq + CURSOR_SOFTENING * CURSOR_SOFTENING;
+            var cAccel = (CURSOR_G * MOUSE_MASS) / cSoftSq;
+            var cDist = Math.sqrt(cSoftSq);
+            ax[i] += cAccel * (cdx / cDist);
+            ay[i] += cAccel * (cdy / cDist);
           }
         }
       }
 
-      // Strong viscous damping.
+      // 2. Bubble-to-bubble repulsion.
+      var repelK = isDesktop ? BUBBLE_REPEL_DESKTOP : BUBBLE_REPEL_MOBILE;
+      var bSoft = isDesktop ? BUBBLE_SOFTENING_DESKTOP : BUBBLE_SOFTENING_MOBILE;
+      var bSoftSq = bSoft * bSoft;
+      var bDetectSq = isDesktop
+        ? BUBBLE_DETECT_RADIUS_DESKTOP_SQ
+        : BUBBLE_DETECT_RADIUS_MOBILE_SQ;
+
+      for (i = 0; i < count; i++) {
+        for (j = i + 1; j < count; j++) {
+          var bi = bubbles[i];
+          var bj = bubbles[j];
+          var bdx = bj.x - bi.x;
+          var bdy = bj.y - bi.y;
+          var bDistSq = bdx * bdx + bdy * bdy;
+
+          if (bDistSq < bDetectSq) {
+            if (bdx === 0 && bdy === 0) {
+              bdx = 1;
+              bDistSq = 1;
+            }
+            var softSq = bDistSq + bSoftSq;
+            var bAccel = repelK / softSq;
+            var bDist = Math.sqrt(softSq);
+            var ux = bdx / bDist;
+            var uy = bdy / bDist;
+
+            ax[i] -= bAccel * ux;
+            ay[i] -= bAccel * uy;
+            ax[j] += bAccel * ux;
+            ay[j] += bAccel * uy;
+          }
+        }
+      }
+
+      // 3. Integrate motion with damping, dry friction, and edge bounce.
       var decay = Math.exp(-DAMPING * dt);
-      vx *= decay;
-      vy *= decay;
-
-      // Dry friction stops residual drift completely.
-      speed = Math.sqrt(vx * vx + vy * vy);
       var frictionStep = FRICTION_DECEL * dt;
-      if (speed <= frictionStep) {
-        vx = 0;
-        vy = 0;
-        speed = 0;
-      } else {
-        var frictionScale = (speed - frictionStep) / speed;
-        vx *= frictionScale;
-        vy *= frictionScale;
-        speed *= frictionScale;
+      var anyActive = false;
+      var anyMoving = false;
+
+      for (i = 0; i < count; i++) {
+        var cur = bubbles[i];
+        var aMag = Math.sqrt(ax[i] * ax[i] + ay[i] * ay[i]);
+        var speed = Math.sqrt(cur.vx * cur.vx + cur.vy * cur.vy);
+
+        if (!(speed < 0.5 && aMag <= FRICTION_DECEL)) {
+          cur.vx += ax[i] * dt;
+          cur.vy += ay[i] * dt;
+          if (aMag > 0) {
+            anyActive = true;
+          }
+        }
+
+        cur.vx *= decay;
+        cur.vy *= decay;
+
+        speed = Math.sqrt(cur.vx * cur.vx + cur.vy * cur.vy);
+        if (speed <= frictionStep) {
+          cur.vx = 0;
+          cur.vy = 0;
+          speed = 0;
+        } else {
+          var frictionScale = (speed - frictionStep) / speed;
+          cur.vx *= frictionScale;
+          cur.vy *= frictionScale;
+          speed *= frictionScale;
+        }
+
+        if (speed > MAX_SPEED) {
+          var speedScale = MAX_SPEED / speed;
+          cur.vx *= speedScale;
+          cur.vy *= speedScale;
+        }
+
+        cur.x += cur.vx * dt;
+        cur.y += cur.vy * dt;
+
+        var minX = cur.radius;
+        var maxX = Math.max(cur.radius, window.innerWidth - cur.radius);
+        var minY = cur.radius;
+        var maxY = Math.max(cur.radius, window.innerHeight - cur.radius);
+
+        if (cur.x < minX) {
+          cur.x = minX;
+          cur.vx = Math.abs(cur.vx) * RESTITUTION;
+        } else if (cur.x > maxX) {
+          cur.x = maxX;
+          cur.vx = -Math.abs(cur.vx) * RESTITUTION;
+        }
+
+        if (cur.y < minY) {
+          cur.y = minY;
+          cur.vy = Math.abs(cur.vy) * RESTITUTION;
+        } else if (cur.y > maxY) {
+          cur.y = maxY;
+          cur.vy = -Math.abs(cur.vy) * RESTITUTION;
+        }
       }
 
-      if (speed > MAX_SPEED) {
-        var speedScale = MAX_SPEED / speed;
-        vx *= speedScale;
-        vy *= speedScale;
+      resolveCollisions(true);
+
+      for (i = 0; i < count; i++) {
+        var resolved = bubbles[i];
+        if (resolved.vx !== 0 || resolved.vy !== 0) {
+          anyMoving = true;
+        }
+        renderBubble(resolved);
       }
 
-      x += vx * dt;
-      y += vy * dt;
-
-      var minX = RADIUS;
-      var maxX = Math.max(RADIUS, window.innerWidth - RADIUS);
-      var minY = RADIUS;
-      var maxY = Math.max(RADIUS, window.innerHeight - RADIUS);
-
-      if (x < minX) {
-        x = minX;
-        vx = Math.abs(vx) * RESTITUTION;
-      } else if (x > maxX) {
-        x = maxX;
-        vx = -Math.abs(vx) * RESTITUTION;
-      }
-
-      if (y < minY) {
-        y = minY;
-        vy = Math.abs(vy) * RESTITUTION;
-      } else if (y > maxY) {
-        y = maxY;
-        vy = -Math.abs(vy) * RESTITUTION;
-      }
-
-      render();
-
-      if (vx === 0 && vy === 0) {
-        savePosition();
+      if (!anyMoving) {
+        saveState();
         lastSaveTime = now;
       } else if (now - lastSaveTime >= SAVE_INTERVAL_MS) {
-        savePosition();
+        saveState();
         lastSaveTime = now;
       }
 
-      if (!appliedForce && vx === 0 && vy === 0) {
+      if (!anyActive && !anyMoving) {
         rafId = null;
         lastTime = 0;
         return;
@@ -219,11 +482,7 @@
       mouseX = event.clientX;
       mouseY = event.clientY;
       pointerActive = true;
-
-      if (!rafId) {
-        lastTime = 0;
-        rafId = window.requestAnimationFrame(step);
-      }
+      ensureLoop();
     }
 
     function onMouseLeave() {
@@ -231,93 +490,64 @@
     }
 
     function onResize() {
-      clampToViewport();
-      render();
-      savePosition();
+      for (var i = 0; i < bubbles.length; i++) {
+        clampBubble(bubbles[i]);
+      }
+      resolveCollisions(false);
+      renderAllBubbles();
+      saveState();
     }
 
     function onPageShow(event) {
       if (!event.persisted) return;
-      var saved = loadSavedPosition(true);
-      if (!saved) return;
-      x = saved.x;
-      y = saved.y;
-      vx = 0;
-      vy = 0;
-      clampToViewport();
-      render();
+      var saved = loadSavedState(true);
+      if (saved === null) return;
+      syncBubblesFromList(saved);
     }
 
-    function enable() {
-      if (active) return;
-      active = true;
-
-      if (!bubble) {
-        bubble = document.createElement("div");
-        bubble.className = "cursor-bubble";
-        bubble.setAttribute("aria-hidden", "true");
-        document.body.appendChild(bubble);
-      }
-
-      var saved = loadSavedPosition(false);
-      if (saved) {
-        x = saved.x;
-        y = saved.y;
+    function syncDesktopMode(matches) {
+      isDesktop = Boolean(matches);
+      if (isDesktop) {
+        document.addEventListener("mousemove", onMouseMove);
+        document.addEventListener("mouseleave", onMouseLeave);
       } else {
-        x = window.innerWidth * 0.72;
-        y = window.innerHeight * 0.35;
-      }
-      clampToViewport();
-      vx = 0;
-      vy = 0;
-      render();
-      savePosition();
-      bubble.classList.add("is-visible");
-
-      document.addEventListener("mousemove", onMouseMove);
-      document.addEventListener("mouseleave", onMouseLeave);
-      window.addEventListener("resize", onResize);
-      window.addEventListener("pagehide", savePosition);
-      window.addEventListener("beforeunload", savePosition);
-      window.addEventListener("pageshow", onPageShow);
-    }
-
-    function disable() {
-      if (!active) return;
-      active = false;
-      pointerActive = false;
-
-      if (rafId) {
-        window.cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-
-      document.removeEventListener("mousemove", onMouseMove);
-      document.removeEventListener("mouseleave", onMouseLeave);
-      window.removeEventListener("resize", onResize);
-      window.removeEventListener("pagehide", savePosition);
-      window.removeEventListener("beforeunload", savePosition);
-      window.removeEventListener("pageshow", onPageShow);
-
-      if (bubble) {
-        bubble.classList.remove("is-visible");
+        pointerActive = false;
+        document.removeEventListener("mousemove", onMouseMove);
+        document.removeEventListener("mouseleave", onMouseLeave);
       }
     }
 
-    function syncDesktopState(event) {
-      if (event.matches) {
-        enable();
-      } else {
-        disable();
+    var initial = loadSavedState(false);
+    if (initial !== null) {
+      syncBubblesFromList(initial);
+    } else {
+      createBubble(window.innerWidth * 0.72, window.innerHeight * 0.35, 0, 0, 0);
+      saveState();
+    }
+
+    syncDesktopMode(isDesktop);
+
+    if (desktopQuery) {
+      var onQueryChange = function (event) {
+        syncDesktopMode(event.matches);
+        if (bubbles.length > 1) {
+          ensureLoop();
+        }
+      };
+      if (desktopQuery.addEventListener) {
+        desktopQuery.addEventListener("change", onQueryChange);
+      } else if (desktopQuery.addListener) {
+        desktopQuery.addListener(onQueryChange);
       }
     }
 
-    syncDesktopState(desktopQuery);
+    window.addEventListener("resize", onResize);
+    window.addEventListener("pagehide", saveState);
+    window.addEventListener("beforeunload", saveState);
+    window.addEventListener("pageshow", onPageShow);
 
-    if (desktopQuery.addEventListener) {
-      desktopQuery.addEventListener("change", syncDesktopState);
-    } else if (desktopQuery.addListener) {
-      desktopQuery.addListener(syncDesktopState);
+    if (bubbles.length > 1) {
+      ensureLoop();
     }
   }
 
@@ -327,6 +557,6 @@
       yearEl.textContent = String(new Date().getFullYear());
     }
 
-    initCursorBubble();
+    initBubbles();
   });
 })();

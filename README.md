@@ -7,7 +7,7 @@ Static files for becaido's blog on GitHub Pages.
 - `index.html` - Main page template
 - `blog/` - Blog posts
 - `styles.css` - Layout and typography styles
-- `script.js` - Updates the footer year and runs the desktop cursor bubble
+- `script.js` - Updates the footer year and runs the interactive page bubbles
 - `.nojekyll` - Tells GitHub Pages to serve files without Jekyll
 - `.gitignore` - Files kept out of Git
 
