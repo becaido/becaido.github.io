@@ -521,7 +521,13 @@
     if (initial !== null) {
       syncBubblesFromList(initial);
     } else {
-      createBubble(window.innerWidth * 0.72, window.innerHeight * 0.35, 0, 0, 0);
+      var startX = isDesktop
+        ? window.innerWidth * 0.72
+        : window.innerWidth - 32;
+      var startY = isDesktop
+        ? window.innerHeight * 0.35
+        : window.innerHeight - 36;
+      createBubble(startX, startY, 0, 0, 0);
       saveState();
     }
 

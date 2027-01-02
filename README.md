@@ -5,6 +5,7 @@ Static files for becaido's blog on GitHub Pages.
 ## Files
 
 - `index.html` - Main page template
+- `about/` - About page
 - `blog/` - Blog posts
 - `styles.css` - Layout and typography styles
 - `script.js` - Updates the footer year and runs the interactive page bubbles
